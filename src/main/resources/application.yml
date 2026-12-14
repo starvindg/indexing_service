@@ -1,0 +1,186 @@
+# Every value below can be overridden with an environment variable (shown in ${...}).
+# Values marked GUESS are placeholders until the real details are confirmed.
+
+spring:
+  application:
+    name: indexing-service
+
+  # ---------------------------------------------------------------- Kafka (AWS MSK)
+  kafka:
+    # GUESS: MSK IAM listener is port 9098. Comma-separated list of brokers.
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:b-1.my-cluster.xxxxxx.c2.kafka.eu-west-1.amazonaws.com:9098,b-2.my-cluster.xxxxxx.c2.kafka.eu-west-1.amazonaws.com:9098}
+    client-id: ${KAFKA_CLIENT_ID:indexing-service}
+    security:
+      protocol: ${KAFKA_SECURITY_PROTOCOL:SASL_SSL}
+    properties:
+      # GUESS: IAM auth. The service's IAM role (ECS task role / EKS IRSA / EC2 profile)
+      # needs kafka-cluster:Connect, DescribeTopic, ReadData, WriteData, DescribeGroup, AlterGroup.
+      sasl.mechanism: ${KAFKA_SASL_MECHANISM:AWS_MSK_IAM}
+      sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG:software.amazon.msk.auth.iam.IAMLoginModule required;}
+      sasl.client.callback.handler.class: ${KAFKA_SASL_CALLBACK_HANDLER:software.amazon.msk.auth.iam.IAMClientCallbackHandler}
+    consumer:
+      group-id: ${KAFKA_CONSUMER_GROUP_ID:indexing-service}
+      auto-offset-reset: ${KAFKA_AUTO_OFFSET_RESET:earliest}
+      enable-auto-commit: false          # offsets are committed only after the DB write and publish succeed
+      # Values are read as raw bytes and decoded per topic (JSON or AVRO, see app.kafka.input-topics).
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      # Keep batches small so a throttled batch never comes near max.poll.interval.ms.
+      max-poll-records: ${KAFKA_MAX_POLL_RECORDS:100}
+      properties:
+        max.poll.interval.ms: ${KAFKA_MAX_POLL_INTERVAL_MS:300000}
+        isolation.level: read_committed
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        linger.ms: 5
+    listener:
+      type: batch
+      ack-mode: manual
+      # Consumer threads in this instance. Partitions are shared across threads and instances.
+      concurrency: ${KAFKA_LISTENER_CONCURRENCY:3}
+
+  # ---------------------------------------------------------------- Aurora
+  datasource:
+    # GUESS: Aurora PostgreSQL. Use the cluster (writer) endpoint.
+    url: jdbc:postgresql://${DB_HOST:my-aurora-cluster.cluster-xxxxxx.eu-west-1.rds.amazonaws.com}:${DB_PORT:5432}/${DB_NAME:indexing}?sslmode=${DB_SSL_MODE:require}
+    username: ${DB_USERNAME:indexing_service}
+    password: ${DB_PASSWORD:}            # inject from Secrets Manager; never commit a real value
+    hikari:
+      # The pool size also caps concurrent DB work. Keep it >= listener concurrency.
+      maximum-pool-size: ${DB_POOL_SIZE:5}
+      connection-timeout: 10000
+  flyway:
+    enabled: ${DB_MIGRATIONS_ENABLED:true}
+
+app:
+  kafka:
+    # ------------------------------------------------------------ Input topics
+    # Every topic this service consumes. Each one says how its messages are encoded:
+    #   format: JSON  -> UTF-8 JSON text
+    #   format: AVRO  -> Avro binary. avro-schema-source then says where the schema comes from:
+    #       GLUE_SCHEMA_REGISTRY (default) - written by the AWS Glue Schema Registry serializer
+    #       SCHEMA_FILE                    - plain Avro binary using the schema in app.kafka.avro.schema-file
+    # All topics carry order events (see OrderEventParser for the expected shape).
+    # Override with env vars INPUT_TOPICS_0_NAME, INPUT_TOPICS_0_FORMAT, ... or replace the list in a profile file.
+    input-topics:
+      - name: ${INPUT_TOPICS_0_NAME:orders.web.json}              # GUESS
+        format: ${INPUT_TOPICS_0_FORMAT:JSON}
+      - name: ${INPUT_TOPICS_1_NAME:orders.store.avro}            # GUESS
+        format: ${INPUT_TOPICS_1_FORMAT:AVRO}
+        avro-schema-source: ${INPUT_TOPICS_1_AVRO_SCHEMA_SOURCE:GLUE_SCHEMA_REGISTRY}
+      - name: ${INPUT_TOPICS_2_NAME:orders.partner.json}          # GUESS
+        format: ${INPUT_TOPICS_2_FORMAT:JSON}
+
+    # Shared by all AVRO topics.
+    avro:
+      glue-region: ${GLUE_REGION:eu-west-1}                       # GUESS
+      glue-registry-name: ${GLUE_REGISTRY_NAME:orders-registry}   # GUESS
+      schema-file: ${AVRO_SCHEMA_FILE:classpath:avro/order-event.avsc}
+
+    # ------------------------------------------------------------ Output
+    output-topic: ${OUTPUT_TOPIC:orders.indexed}                  # GUESS: the new topic this service publishes to
+    publish-timeout-ms: ${KAFKA_PUBLISH_TIMEOUT_MS:10000}
+
+    # ------------------------------------------------------------ Dead-letter topic
+    # Records that can't be processed are published here with their original bytes and headers that say
+    # where they came from and why they failed. Nothing replays them automatically: see app.dlq-replay.
+    dead-letter:
+      topic: ${DLQ_TOPIC:orders.indexing.dlq}                     # GUESS
+      publish-timeout-ms: ${DLQ_PUBLISH_TIMEOUT_MS:10000}
+
+  # -------------------------------------------------------------- Throttling (per instance)
+  # Three independent token buckets, all checked before each record is processed. When any one runs out,
+  # the consumer pauses and Kafka redelivers the rest of the batch later: nothing is dropped, and a
+  # traffic spike waits in Kafka instead of hitting Aurora. Set enabled: false to turn one off.
+  # Total rate across the service = permits-per-second x number of instances.
+  throttle:
+    consumer:                       # records taken off the input topics
+      enabled: ${THROTTLE_CONSUMER_ENABLED:true}
+      permits-per-second: ${THROTTLE_CONSUMER_PER_SECOND:500}     # GUESS
+      burst-capacity: ${THROTTLE_CONSUMER_BURST:500}
+      max-block-ms: ${THROTTLE_CONSUMER_MAX_BLOCK_MS:1000}
+    database:                       # writes to Aurora
+      enabled: ${THROTTLE_DATABASE_ENABLED:true}
+      permits-per-second: ${THROTTLE_DATABASE_PER_SECOND:200}     # GUESS
+      burst-capacity: ${THROTTLE_DATABASE_BURST:200}
+      max-block-ms: ${THROTTLE_DATABASE_MAX_BLOCK_MS:1000}
+    publisher:                      # sends to the output topic
+      enabled: ${THROTTLE_PUBLISHER_ENABLED:true}
+      permits-per-second: ${THROTTLE_PUBLISHER_PER_SECOND:500}    # GUESS
+      burst-capacity: ${THROTTLE_PUBLISHER_BURST:500}
+      max-block-ms: ${THROTTLE_PUBLISHER_MAX_BLOCK_MS:1000}
+
+  # -------------------------------------------------------------- Retries
+  # Applied to the Aurora write and to the publish separately. Only transient errors are retried;
+  # a bad payload or a DB constraint violation goes straight to the dead-letter topic.
+  # strategy:
+  #   FIXED              wait initial-interval-ms, then add increment-ms after each failure (2s, 4s, ...)
+  #   EXPONENTIAL        wait initial-interval-ms x multiplier^n, capped at max-interval-ms
+  #   EXPONENTIAL_JITTER as EXPONENTIAL with random +/- jitter-ms (scaled up by the multiplier each step)
+  # max-attempts counts the first try: 3 = try, wait 2s, try, wait 4s, try, then dead-letter.
+  retry:
+    database:
+      strategy: ${RETRY_DATABASE_STRATEGY:FIXED}
+      max-attempts: ${RETRY_DATABASE_MAX_ATTEMPTS:3}
+      initial-interval-ms: ${RETRY_DATABASE_INITIAL_INTERVAL_MS:2000}
+      increment-ms: ${RETRY_DATABASE_INCREMENT_MS:2000}
+      multiplier: ${RETRY_DATABASE_MULTIPLIER:2.0}
+      max-interval-ms: ${RETRY_DATABASE_MAX_INTERVAL_MS:30000}
+      jitter-ms: ${RETRY_DATABASE_JITTER_MS:500}
+    publisher:
+      strategy: ${RETRY_PUBLISHER_STRATEGY:FIXED}
+      max-attempts: ${RETRY_PUBLISHER_MAX_ATTEMPTS:3}
+      initial-interval-ms: ${RETRY_PUBLISHER_INITIAL_INTERVAL_MS:2000}
+      increment-ms: ${RETRY_PUBLISHER_INCREMENT_MS:2000}
+      multiplier: ${RETRY_PUBLISHER_MULTIPLIER:2.0}
+      max-interval-ms: ${RETRY_PUBLISHER_MAX_INTERVAL_MS:30000}
+      jitter-ms: ${RETRY_PUBLISHER_JITTER_MS:500}
+
+  # -------------------------------------------------------------- Manual DLQ reprocessing
+  # POST /admin/dlq/replay?maxRecords=100 reads the dead-letter topic and runs each record through the
+  # normal pipeline. Records that fail again go back on the DLQ with dlq-replay-count incremented.
+  dlq-replay:
+    enabled: ${DLQ_REPLAY_ENABLED:true}
+    group-id: ${DLQ_REPLAY_GROUP_ID:indexing-service-dlq-replay}
+    default-max-records: 500
+    max-records-limit: 5000
+    idle-timeout-ms: 5000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+---
+# Local development: plain Kafka and Postgres from docker-compose.yml (no IAM, no TLS).
+spring:
+  config:
+    activate:
+      on-profile: local
+  kafka:
+    bootstrap-servers: localhost:9092
+    security:
+      protocol: PLAINTEXT   # the SASL/IAM settings above are ignored with PLAINTEXT
+  datasource:
+    url: jdbc:postgresql://localhost:5432/indexing
+    username: indexing_service
+    password: local
+app:
+  kafka:
+    input-topics:
+      - name: orders.web.json
+        format: JSON
+      - name: orders.store.avro
+        format: AVRO
+        avro-schema-source: SCHEMA_FILE   # no Glue registry locally
+      - name: orders.partner.json
+        format: JSON

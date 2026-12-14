@@ -1,0 +1,11 @@
+{
+  "orderId": "ORD-1002",
+  "purchaseDate": "2026-12-02T08:00:00Z",
+  "product": { "id": "SKU-1200", "name": "Water Bottle" },
+  "quantity": 3,
+  "unitPrice": "12.50",
+  "customer": {
+    "name": "Shabby Seamus",
+    "address": { "line1": "4 Elm Road" }
+  }
+}

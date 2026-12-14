@@ -1,0 +1,30 @@
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration
+      - org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration
+  kafka:
+    bootstrap-servers: ${spring.embedded.kafka.brokers}
+    security:
+      protocol: PLAINTEXT
+    listener:
+      concurrency: 1
+
+app:
+  kafka:
+    input-topics:
+      - name: it.orders.json
+        format: JSON
+      - name: it.orders.avro
+        format: AVRO
+        avro-schema-source: SCHEMA_FILE
+    output-topic: it.orders.indexed
+    dead-letter:
+      topic: it.orders.dlq
+  retry:
+    database: { strategy: FIXED, max-attempts: 3, initial-interval-ms: 10, increment-ms: 10 }
+    publisher: { strategy: FIXED, max-attempts: 3, initial-interval-ms: 10, increment-ms: 10 }
+  dlq-replay:
+    group-id: it-dlq-replay
+    idle-timeout-ms: 2000

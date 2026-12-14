@@ -1,0 +1,27 @@
+{
+  "orderId": "ORD-1001",
+  "status": "PLACED",
+  "purchaseDate": "2026-12-01T10:15:30Z",
+  "eventTime": "2026-12-01T10:15:31Z",
+  "product": { "id": "SKU-4411", "name": "Trail Running Shoes", "category": "Footwear" },
+  "quantity": 2,
+  "unitPrice": 89.99,
+  "amount": 179.98,
+  "currency": "EUR",
+  "customer": {
+    "id": "CUST-501",
+    "name": "póigíní gréine",
+    "email": "póigíní.gréine@example.com",
+    "phone": "+353 333 0001",
+    "address": {
+      "line1": "12 Harbour Street",
+      "line2": "Flat 3",
+      "city": "Dublin",
+      "region": "D6",
+      "postalCode": "BS1 AAA",
+      "country": "IE"
+    }
+  },
+  "paymentMethod": "CARD",
+  "salesChannel": "WEB"
+}

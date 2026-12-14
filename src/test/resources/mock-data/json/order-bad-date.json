@@ -1,0 +1,7 @@
+{
+  "orderId": "ORD-1004",
+  "purchaseDate": "03/12/2026",
+  "product": { "id": "SKU-9001", "name": "Yoga Mat" },
+  "amount": 25.00,
+  "customer": { "name": "Riley Chen", "address": { "line1": "9 Mill Lane" } }
+}

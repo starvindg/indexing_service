@@ -1,0 +1,6 @@
+{
+  "orderId": "ORD-1003",
+  "purchaseDate": "2026-12-03T09:30:00Z",
+  "product": { "id": "SKU-9000" },
+  "customer": { "name": "Dotsy Dave" }
+}

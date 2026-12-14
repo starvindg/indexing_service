@@ -1,0 +1,40 @@
+{
+  "type": "record",
+  "name": "OrderEvent",
+  "namespace": "com.example.orders",
+  "doc": "GUESS: order event schema. Field names match the JSON order events.",
+  "fields": [
+    {"name": "orderId", "type": "string"},
+    {"name": "status", "type": ["null", "string"], "default": null},
+    {"name": "purchaseDate", "type": {"type": "long", "logicalType": "timestamp-millis"}},
+    {"name": "eventTime", "type": ["null", {"type": "long", "logicalType": "timestamp-millis"}], "default": null},
+    {"name": "product", "type": {
+      "type": "record", "name": "Product", "fields": [
+        {"name": "id", "type": "string"},
+        {"name": "name", "type": "string"},
+        {"name": "category", "type": ["null", "string"], "default": null}
+      ]}},
+    {"name": "quantity", "type": "int", "default": 1},
+    {"name": "unitPrice", "type": ["null", {"type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2}], "default": null},
+    {"name": "amount", "doc": "If null, unitPrice x quantity is used", "type": ["null", {"type": "bytes", "logicalType": "decimal", "precision": 14, "scale": 2}], "default": null},
+    {"name": "currency", "type": ["null", "string"], "default": null},
+    {"name": "customer", "type": {
+      "type": "record", "name": "Customer", "fields": [
+        {"name": "id", "type": ["null", "string"], "default": null},
+        {"name": "name", "type": "string"},
+        {"name": "email", "type": ["null", "string"], "default": null},
+        {"name": "phone", "type": ["null", "string"], "default": null},
+        {"name": "address", "type": {
+          "type": "record", "name": "Address", "fields": [
+            {"name": "line1", "type": "string"},
+            {"name": "line2", "type": ["null", "string"], "default": null},
+            {"name": "city", "type": ["null", "string"], "default": null},
+            {"name": "region", "type": ["null", "string"], "default": null},
+            {"name": "postalCode", "type": ["null", "string"], "default": null},
+            {"name": "country", "type": ["null", "string"], "default": null}
+          ]}}
+      ]}},
+    {"name": "paymentMethod", "type": ["null", "string"], "default": null},
+    {"name": "salesChannel", "type": ["null", "string"], "default": null}
+  ]
+}
